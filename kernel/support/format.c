@@ -8,11 +8,9 @@
  */
 #include <support/char.h>
 #include <support/convert.h>
-#include <support/handle.h>
+#include <support/format.h>
 #include <support/memory.h>
-#include <support/string.h>
 #include <support/util.h>
-#include <support/varargs.h>
 
 /**
  * 输出器。
@@ -192,28 +190,52 @@ static bool format_process_uint(output_writer* writer,void* context,format_speci
  * 
  * @param writer  输出器。
  * @param context 上下文。
+ * @param spec    格式说明符。
  * @param c       字符。
  * 
  * @return 正常输出返回真。
  */
-static bool format_process_char(output_writer* writer,void* context,char32 c)
+static bool format_process_char(output_writer* writer,void* context,format_specifier* spec,char32 c)
 {
     if(c>0x10FFFF)
     {
         c=0xFFFD;
     }
 
+    uintn count=spec->width==0?1:spec->width;
+
     if(c==0)
     {
-        /*U+0000的UTF-8编码就是一个0字节，不能按空串处理。*/
+        /*U+0000的UTF-8编码就是一个0字节，不能按空串处理*/
         char8 zero=0;
-        return writer->put_string(context,&zero,1);
+        while(count-->0)
+        {
+            if(!writer->put_string(context,&zero,1))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     char32 src[2]={c,0};
     char8 buffer[5];
     uintn length=string_convert8_char32(buffer,src,5)-1;
-    return writer->put_string(context,buffer,length);
+    if(length==1)
+    {
+        return writer->put_repeat(context,buffer[0],count);
+    }
+    else
+    {
+        while(count-->0)
+        {
+            if(!writer->put_string(context,buffer,length))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 }
 
 /**
@@ -298,7 +320,8 @@ static bool format_process_specifier(output_writer* writer,void* context,format_
         }
         case 'c':
         {
-            return format_process_char(writer,context,va_arg(*args,char32));
+            spec->width=max(spec->width,1);
+            return format_process_char(writer,context,spec,va_arg(*args,char32));
         }
         case 's':
         {

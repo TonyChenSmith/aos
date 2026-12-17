@@ -6,14 +6,18 @@
  * 
  * SPDX-License-Identifier: MIT
  */
+#include <console/output.h>
 #include <support/format.h>
 #include <support/io.h>
 #include <support/handle.h>
+#include <support/memory.h>
+
+#include "init.h"
 
 /**
  * 调试端口UTF8输出句柄魔数。
  */
-#define DEBUGCON_UTF8_HANDLE_MAGIC 0x2026110115130102ULL
+#define DEBUGCON_UTF8_HANDLE_MAGIC uint64_c(0x2026110115130102)
 
 /**
  * 调试端口地址。
@@ -29,6 +33,11 @@ static uint64 debugcon_utf8_status=IO_STATUS_SUCCESS;
  * 调试端口UTF8输出句柄。
  */
 static io_handle debugcon_utf8_handle;
+
+/**
+ * 调试端口可用状态。
+ */
+static bool debugcon_enabled=false;
 
 /**
  * 调试端口UTF8句柄读取。
@@ -60,6 +69,12 @@ static uintn debugcon_utf8_read(io_handle* handle,uint8* dest,uintn n)
 static uintn debugcon_utf8_write(io_handle* handle,const uint8* src,uintn n)
 {
     (void)handle;
+    if(!debugcon_enabled)
+    {
+        /*静默*/
+        return n;
+    }
+
     if(src==null)
     {
         debugcon_utf8_status=IO_STATUS_DEVICE_ERROR;
@@ -206,10 +221,20 @@ static uint64 debugcon_utf8_close(io_handle* handle)
 /**
  * 初始化控制台调试端口输出。
  * 
+ * @param params 启动参数。
+ * 
  * @return 无返回值。
  */
-void console_debugcon_init(void)
+void console_debugcon_init(const aos_boot_params* params)
 {
+#ifndef NDEBUG
+    (void)params;
+    debugcon_enabled=true;
+#else
+    (void)params;
+    debugcon_enabled=false;
+#endif /*NDEBUG*/
+
     debugcon_utf8_handle.magic=DEBUGCON_UTF8_HANDLE_MAGIC;
     debugcon_utf8_handle.read=debugcon_utf8_read;
     debugcon_utf8_handle.write=debugcon_utf8_write;

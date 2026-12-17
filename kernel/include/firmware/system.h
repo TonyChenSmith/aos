@@ -16,7 +16,7 @@
  * 
  * @param status 重置状态码。
  * 
- * @return 支持冷重置不返回，不支持返回不支持。
+ * @return 支持冷重置不返回，不支持返回设备错误。
  */
 firmware_status firmware_cold_reset(firmware_status status);
 
@@ -25,7 +25,7 @@ firmware_status firmware_cold_reset(firmware_status status);
  * 
  * @param status 重置状态码。
  * 
- * @return 支持热重置不返回，不支持返回不支持。
+ * @return 支持热重置不返回，不支持返回设备错误。
  */
 firmware_status firmware_warm_reset(firmware_status status);
 
@@ -34,7 +34,7 @@ firmware_status firmware_warm_reset(firmware_status status);
  * 
  * @param status 重置状态码。
  * 
- * @return 支持关机不返回，不支持返回不支持。
+ * @return 支持关机不返回，不支持返回设备错误。
  */
 firmware_status firmware_shutdown(firmware_status status);
 

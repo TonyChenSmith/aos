@@ -7,11 +7,13 @@
  * 
  * SPDX-License-Identifier: MIT
  */
-#include <init/params.h>
+#include <console/output.h>
 #include <support/format.h>
 #include <support/handle.h>
 #include <support/memory.h>
 #include <support/util.h>
+
+#include "init.h"
 
 /**
  * 内核内嵌字库头。
@@ -88,7 +90,7 @@ static const aos_kernel_fonts_header* const FONTS=(const aos_kernel_fonts_header
  * ANSI标准16色调色板RGB值。
  * 顺序：黑、红、绿、黄、蓝、品红、青、白、亮黑、亮红、亮绿、亮黄、亮蓝、亮品红、亮青、亮白。
  */
-static const uint8 ANSI_PALETTE_RGB[16][3]=
+static const uint8 GRAPHICS_ANSI_PALETTE_RGB[16][3]=
 {
     {0,0,0},{170,0,0},{0,170,0},{170,85,0},
     {0,0,170},{170,0,170},{0,170,170},{170,170,170},
@@ -99,7 +101,7 @@ static const uint8 ANSI_PALETTE_RGB[16][3]=
 /**
  * ANSI色立方等级数值。
  */
-static const uint8 ANSI_COLOR_CUBE_LEVEL[6]={0,95,135,175,215,255};
+static const uint8 GRAPHICS_ANSI_COLOR_CUBE_LEVEL[6]={0,95,135,175,215,255};
 
 /**
  * 兜底选择字体时要求的最小字符行数。
@@ -109,7 +111,7 @@ static const uint8 ANSI_COLOR_CUBE_LEVEL[6]={0,95,135,175,215,255};
 /**
  * 图形UTF8输出句柄魔数。
  */
-#define GRAPHICS_UTF8_HANDLE_MAGIC 0x2026103123150102ULL
+#define GRAPHICS_UTF8_HANDLE_MAGIC uint64_c(0x2026103123150102)
 
 /**
  * ANSI转义字符。
@@ -124,12 +126,12 @@ static const uint8 ANSI_COLOR_CUBE_LEVEL[6]={0,95,135,175,215,255};
 /**
  * ANSI控制序列参数最大个数。
  */
-#define GRAPHICS_ANSI_PARAM_MAX 8
+#define GRAPHICS_ANSI_PARAM_MAX 16
 
 /**
  * ANSI控制序列单个参数的最大值。
  */
-#define GRAPHICS_ANSI_PARAM_LIMIT 65535
+#define GRAPHICS_ANSI_PARAM_LIMIT UINT16_MAX
 
 /**
  * ANSI序列最终字节最小值。
@@ -249,7 +251,7 @@ static uint8 font_index=0;
 /**
  * ASCII码索引表。最后一个是0xFFFD的索引。
  */
-static uint32 ascii_indexs[129];
+static uint32 ascii_indices[129];
 
 /**
  * 字体高度。
@@ -260,6 +262,11 @@ static uintn font_height=0;
  * 字体宽度。
  */
 static uintn font_width=0;
+
+/**
+ * 字形绘制反显状态。
+ */
+static bool glyph_reverse=false;
 
 /**
  * 帧缓冲副本起始行。
@@ -287,9 +294,9 @@ static uintn dirty_row=0;
 static uintn dirty_rows=0;
 
 /**
- * 脏边缘状态。
+ * 脏边距状态。
  */
-static bool dirty_edge=false;
+static bool dirty_margin=false;
 
 /**
  * 绘制字形函数。
@@ -329,7 +336,7 @@ static graphics_ansi_state ansi_state=GRAPHICS_ANSI_STATE_TEXT;
 /**
  * ANSI转义序列当前解析参数。
  */
-static uintn ansi_params[GRAPHICS_ANSI_PARAM_MAX];
+static uint16 ansi_params[GRAPHICS_ANSI_PARAM_MAX];
 
 /**
  * ANSI转义序列当前已解析参数数目。
@@ -541,12 +548,12 @@ static uint32 graphics_get_glyph_index(char32 codepoint)
 {
     if(codepoint<128)
     {
-        return ascii_indexs[codepoint];
+        return ascii_indices[codepoint];
     }
     else
     {
         uint32 result=graphics_bitmap_lookup(codepoint);
-        return result==UINT32_MAX?ascii_indexs[128]:result;
+        return result==UINT32_MAX?ascii_indices[128]:result;
     }
 }
 
@@ -903,16 +910,6 @@ void set_background(uint8 r,uint8 g,uint8 b)
  */
 void clear_screen(void)
 {
-    uintn char_width=columns*font_width;
-    uintn char_height=rows*font_height;
-    uintn right=screen_hres-screen_base_x-char_width;
-    uintn bottom=screen_vres-screen_base_y-char_height;
-
-    draw_rect(0,0,screen_hres,screen_base_y,ansi_palette[0]);
-    draw_rect(0,screen_base_y+char_height,screen_hres,bottom,ansi_palette[0]);
-    draw_rect(0,screen_base_y,screen_base_x,char_height,ansi_palette[0]);
-    draw_rect(screen_base_x+char_width,screen_base_y,right,char_height,ansi_palette[0]);
-
     ansi_state=GRAPHICS_ANSI_STATE_TEXT;
     graphics_utf8_remaining=0;
     graphics_utf8_accum=0;
@@ -921,8 +918,8 @@ void clear_screen(void)
     top_row=0;
     dirty_row=0;
     dirty_rows=rows;
-    draw_rect(screen_base_x,screen_base_y,char_width,char_height,background_color);
-    dirty_edge=true;
+    draw_rect(0,0,screen_hres,screen_vres,background_color);
+    dirty_margin=true;
 }
 
 /**
@@ -932,12 +929,12 @@ void clear_screen(void)
  */
 void flush_screen(void)
 {
-    if(dirty_edge)
+    if(dirty_margin)
     {
         memory_copy(framebuffer,framebuffer_copy,screen_vres*screen_scan*color_bytes);
         dirty_row=0;
         dirty_rows=0;
-        dirty_edge=false;
+        dirty_margin=false;
         return;
     }
 
@@ -979,13 +976,6 @@ static void graphics_ansi_execute(char32 final)
         case 'm':
             {
                 /*SGR：选择图形再现*/
-                if(ansi_count==0)
-                {
-                    foreground_color=ansi_palette[15];
-                    background_color=ansi_palette[0];
-                    return;
-                }
-
                 for(uintn index=0;index<ansi_count;index++)
                 {
                     uintn value=ansi_params[index];
@@ -995,8 +985,26 @@ static void graphics_ansi_execute(char32 final)
 
                     if(value==0)
                     {
+                        font_index&=~BIT0;
+                        glyph_reverse=false;
                         foreground_color=ansi_palette[15];
                         background_color=ansi_palette[0];
+                    }
+                    else if(value==1)
+                    {
+                        font_index|=BIT0;
+                    }
+                    else if(value==7)
+                    {
+                        glyph_reverse=true;
+                    }
+                    else if(value==22)
+                    {
+                        font_index&=~BIT0;
+                    }
+                    else if(value==27)
+                    {
+                        glyph_reverse=false;
                     }
                     else if(value>=30&&value<=37)
                     {
@@ -1024,26 +1032,26 @@ static void graphics_ansi_execute(char32 final)
                     }
                     else if((value==38||value==48)&&index+1<ansi_count)
                     {
-                        /*扩展颜色：38;5;n 或 38;2;r;g;b*/
+                        /*扩展颜色：38;5;n或38;2;r;g;b*/
                         uintn mode=ansi_params[++index];
 
                         if(mode==5&&index+1<ansi_count)
                         {
-                            uintn entry=ansi_params[++index];
+                            uintn entry=min(ansi_params[++index],UINT8_MAX);
 
                             if(entry<16)
                             {
-                                r=ANSI_PALETTE_RGB[entry][0];
-                                g=ANSI_PALETTE_RGB[entry][1];
-                                b=ANSI_PALETTE_RGB[entry][2];
+                                r=GRAPHICS_ANSI_PALETTE_RGB[entry][0];
+                                g=GRAPHICS_ANSI_PALETTE_RGB[entry][1];
+                                b=GRAPHICS_ANSI_PALETTE_RGB[entry][2];
                             }
                             else if(entry<232)
                             {
                                 /*6x6x6色立方*/
                                 entry-=16;
-                                r=ANSI_COLOR_CUBE_LEVEL[entry/36];
-                                g=ANSI_COLOR_CUBE_LEVEL[(entry/6)%6];
-                                b=ANSI_COLOR_CUBE_LEVEL[entry%6];
+                                r=GRAPHICS_ANSI_COLOR_CUBE_LEVEL[entry/36];
+                                g=GRAPHICS_ANSI_COLOR_CUBE_LEVEL[(entry/6)%6];
+                                b=GRAPHICS_ANSI_COLOR_CUBE_LEVEL[entry%6];
                             }
                             else
                             {
@@ -1062,9 +1070,9 @@ static void graphics_ansi_execute(char32 final)
                         }
                         else if(mode==2&&index+3<ansi_count)
                         {
-                            r=(uint8)min(ansi_params[++index],255);
-                            g=(uint8)min(ansi_params[++index],255);
-                            b=(uint8)min(ansi_params[++index],255);
+                            r=(uint8)min(ansi_params[++index],UINT8_MAX);
+                            g=(uint8)min(ansi_params[++index],UINT8_MAX);
+                            b=(uint8)min(ansi_params[++index],UINT8_MAX);
 
                             if(value==38)
                             {
@@ -1075,6 +1083,10 @@ static void graphics_ansi_execute(char32 final)
                                 background_color=graphics_get_color(r,g,b);
                             }
                         }
+                        else
+                        {
+                            index--;
+                        }
                     }
                 }
                 return;
@@ -1083,7 +1095,7 @@ static void graphics_ansi_execute(char32 final)
         case 'f':
             {
                 /*CUP：光标定位，缺省和0都按1处理*/
-                uintn row=ansi_count>0&&ansi_params[0]?ansi_params[0]:1;
+                uintn row=ansi_params[0]?ansi_params[0]:1;
                 uintn column=ansi_count>1&&ansi_params[1]?ansi_params[1]:1;
                 cursor_row=min(row,rows)-1;
                 cursor_column=min(column,columns+1)-1;
@@ -1092,9 +1104,9 @@ static void graphics_ansi_execute(char32 final)
         case 'J':
             {
                 /*ED：擦除显示区域*/
-                uintn mode=ansi_count>0?ansi_params[0]:0;
+                uintn mode=ansi_params[0];
 
-                if(mode==2||mode==3)
+                if(mode==2)
                 {
                     uintn row=cursor_row;
                     uintn column=cursor_column;
@@ -1107,7 +1119,7 @@ static void graphics_ansi_execute(char32 final)
         case 'K':
             {
                 /*EL：擦除行内区域*/
-                uintn mode=ansi_count>0?ansi_params[0]:0;
+                uintn mode=ansi_params[0];
                 uintn first=0;
                 uintn count=columns;
 
@@ -1157,7 +1169,7 @@ static void graphics_ansi_execute(char32 final)
         case 'D':
             {
                 /*CUU/CUD/CUF/CUB：光标相对移动*/
-                uintn amount=ansi_count>0&&ansi_params[0]?ansi_params[0]:1;
+                uintn amount=ansi_params[0]?ansi_params[0]:1;
                 uintn row=cursor_row;
                 uintn column=cursor_column;
 
@@ -1236,10 +1248,10 @@ static bool graphics_ansi_parse(char32 codepoint)
             {
                 if(codepoint>='0'&&codepoint<='9')
                 {
-                    /*累积当前参数，超出上限则钳制*/
+                    /*累积当前参数*/
                     if(ansi_count<GRAPHICS_ANSI_PARAM_MAX)
                     {
-                        ansi_params[ansi_count]=min(ansi_params[ansi_count]*10+(uintn)(codepoint-'0'),
+                        ansi_params[ansi_count]=(uint16)min(ansi_params[ansi_count]*10+codepoint-'0',
                             GRAPHICS_ANSI_PARAM_LIMIT);
                     }
                 }
@@ -1248,9 +1260,12 @@ static bool graphics_ansi_parse(char32 codepoint)
                     /*进入下一个参数*/
                     if(ansi_count+1<GRAPHICS_ANSI_PARAM_MAX)
                     {
-                        ansi_count++;
+                        ansi_params[++ansi_count]=0;
                     }
-                    ansi_params[ansi_count]=0;
+                    else
+                    {
+                        ansi_count=GRAPHICS_ANSI_PARAM_MAX;
+                    }
                 }
                 else if(codepoint=='?'||codepoint=='>'||codepoint=='<'||codepoint=='=')
                 {
@@ -1382,8 +1397,16 @@ static void graphics_codepoint_parse(char32 codepoint)
                 font_height,background_color);
         }
 
-        draw_glyph(cursor_column,(top_row+cursor_row)%rows,codepoint,foreground_color,
-            background_color);
+        if(glyph_reverse)
+        {
+            draw_glyph(cursor_column,(top_row+cursor_row)%rows,codepoint,background_color,
+                foreground_color);
+        }
+        else
+        {
+            draw_glyph(cursor_column,(top_row+cursor_row)%rows,codepoint,foreground_color,
+                background_color);
+        }
         cursor_column++;
 
         if(dirty_rows==0)
@@ -1752,11 +1775,8 @@ bool console_graphics_init(const aos_boot_params* params)
     dirty_row=0;
     dirty_rows=0;
 
-    background_color=graphics_get_color(0,0,0);
-    foreground_color=graphics_get_color(255,255,255);
-
-    ascii_indexs[128]=graphics_bitmap_lookup(0xFFFD);
-    if(ascii_indexs[128]==UINT32_MAX)
+    ascii_indices[128]=graphics_bitmap_lookup(0xFFFD);
+    if(ascii_indices[128]==UINT32_MAX)
     {
         return false;
     }
@@ -1765,19 +1785,22 @@ bool console_graphics_init(const aos_boot_params* params)
     {
         if(code<codes[index])
         {
-            ascii_indexs[code]=ascii_indexs[128];
+            ascii_indices[code]=ascii_indices[128];
         }
         else
         {
-            ascii_indexs[code]=index++;
+            ascii_indices[code]=index++;
         }
     }
 
     for(uintn palette=0;palette<16;palette++)
     {
-        ansi_palette[palette]=graphics_get_color(ANSI_PALETTE_RGB[palette][0],ANSI_PALETTE_RGB[palette][1],
-            ANSI_PALETTE_RGB[palette][2]);
+        ansi_palette[palette]=graphics_get_color(GRAPHICS_ANSI_PALETTE_RGB[palette][0],
+            GRAPHICS_ANSI_PALETTE_RGB[palette][1],GRAPHICS_ANSI_PALETTE_RGB[palette][2]);
     }
+
+    background_color=ansi_palette[0];
+    foreground_color=ansi_palette[15];
 
     graphics_utf8_handle.magic=GRAPHICS_UTF8_HANDLE_MAGIC;
     graphics_utf8_handle.read=graphics_utf8_read;

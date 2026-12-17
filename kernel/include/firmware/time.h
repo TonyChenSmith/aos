@@ -28,6 +28,6 @@ firmware_status firmware_get_time(aos_time* time);
  * 
  * @return 设置时间状态。
  */
-firmware_status firmware_set_time(aos_time* time);
+firmware_status firmware_set_time(const aos_time* time);
 
 #endif /*__AOS_KERNEL_FIRMWARE_TIME_H__*/

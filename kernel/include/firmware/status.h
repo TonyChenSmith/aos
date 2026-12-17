@@ -31,4 +31,9 @@ typedef uintn firmware_status;
  */
 #define FIRMWARE_DEVICE_ERROR 2
 
+/**
+ * 固件非法参数。
+ */
+#define FIRMWARE_INVALID_PARAMETER 3
+
 #endif /*__AOS_KERNEL_FIRMWARE_STATUS_H__*/

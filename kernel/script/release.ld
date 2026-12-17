@@ -63,7 +63,7 @@ SECTIONS
         *(.dynstr)
         *(.hash)
         *(.gnu.hash)
-        *(.symtab)
-        *(.strtab)
+        /**(.symtab)
+        *(.strtab)*/
     }
 }

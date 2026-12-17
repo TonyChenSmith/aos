@@ -15,6 +15,8 @@ include_directories(include)
 
 # 模块列表
 add_subdirectory(console)
+add_subdirectory(firmware)
+add_subdirectory(memory)
 add_subdirectory(panic)
 add_subdirectory(support)
 
@@ -33,6 +35,8 @@ else()
 endif()
 
 target_link_libraries(aos.kernel PRIVATE aos.kernel.console)
+target_link_libraries(aos.kernel PRIVATE aos.kernel.firmware)
+target_link_libraries(aos.kernel PRIVATE aos.kernel.memory)
 target_link_libraries(aos.kernel PRIVATE aos.kernel.panic)
 target_link_libraries(aos.kernel PRIVATE aos.kernel.support)
 

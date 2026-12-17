@@ -22,6 +22,11 @@
 #define alignas _Alignas
 
 /**
+ * 标记暂未使用的函数或变量。
+ */
+#define unused __attribute__((unused))
+
+/**
  * 泛型。
  */
 #define generic _Generic
@@ -256,6 +261,26 @@
  * EFI ABI定义。
  */
 #define AOS_EFIAPI __attribute__((ms_abi))
+
+/**
+ * 将输入字面量添加后缀转换成无符号整型64位字面量。
+ */
+#define uint64_c(value) __UINT64_C(value)
+
+/**
+ * 页大小对数。
+ */
+#define PAGE_SHIFT 12
+
+/**
+ * 页大小。
+ */
+#define PAGE_SIZE SIZE_4KB
+
+/**
+ * 页内偏移掩码。
+ */
+#define PAGE_OFFSET_MASK (PAGE_SIZE-1)
 
 #ifdef __x86_64__
 

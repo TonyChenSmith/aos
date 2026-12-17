@@ -55,7 +55,17 @@ add_compile_options(
 
     -Wall
     -Wextra
+    -Wundef
+    -Wvla
+    -Wstrict-prototypes
+    -Wmissing-prototypes
+    -Wcast-function-type
+    -Wshadow
+    -Wframe-larger-than=2048
+
     -Werror
+
+    -fno-strict-aliasing
 
     -fbinutils-version=none
     -fgnuc-version=0

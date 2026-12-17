@@ -7,23 +7,9 @@
  * SPDX-License-Identifier: MIT
  */
 #include <console/output.h>
-#include <init/params.h>
+#include <init/module.h>
 
-/**
- * 初始化控制台调试端口输出。
- * 
- * @return 无返回值。
- */
-void console_debugcon_init(void);
-
-/**
- * 初始化控制台图形显示。
- * 
- * @param params 启动参数。
- * 
- * @return 成功初始化返回真。
- */
-bool console_graphics_init(const aos_boot_params* params);
+#include "init.h"
 
 /**
  * 初始化控制台输出。
@@ -34,7 +20,7 @@ bool console_graphics_init(const aos_boot_params* params);
  */
 bool kernel_console_output_init(const aos_boot_params* params)
 {
-    console_debugcon_init();
+    console_debugcon_init(params);
     return console_graphics_init(params);
 }
 

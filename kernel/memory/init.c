@@ -6,12 +6,10 @@
  * 
  * SPDX-License-Identifier: MIT
  */
-#include <init/params.h>
+#include <init/module.h>
+#include <panic/assert.h>
 
-/**
- * 内核内存池参考基址。
- */
-const uintn KERNEL_POOL_BASE=-5*SIZE_512GB;
+#include "init.h"
 
 /**
  * 通过启动参数初始化内存管理模块。
@@ -22,5 +20,7 @@ const uintn KERNEL_POOL_BASE=-5*SIZE_512GB;
  */
 void kernel_memory_init(aos_boot_params* params)
 {
-    
+    assert(params!=null);
+
+    memory_pool_init(params->memory.kernel_pool,params->memory.kernel_pool_pages);
 }

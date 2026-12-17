@@ -100,6 +100,7 @@ typedef struct _aos_kernel_memory_info
     uint8*           pt_pool_map;       /*页表池位图映射。*/
     uintn            pt_map_length;     /*页表池位图映射长度。*/
     uintn            page_table;        /*内核页表根地址。*/
+    uintn            direct_base;       /*直接映射基址。*/
     uintn            kernel_base;       /*内核程序线性基址。*/
     uintn            kernel_entry;      /*内核入口偏移。*/
     uintn            kernel_pool;       /*内核池线性基址。*/
@@ -465,42 +466,42 @@ typedef struct _aos_boot_params
 /**
  * 特性NX标志位。
  */
-#define AOS_FEATURES_NX 1
+#define AOS_FEATURES_NX BIT0
 
 /**
  * 特性Page1GB标志位。
  */
-#define AOS_FEATURES_PAGE1GB 2
+#define AOS_FEATURES_PAGE1GB BIT1
 
 /**
  * 特性LA57标志位。
  */
-#define AOS_FEATURES_LA57 4
+#define AOS_FEATURES_LA57 BIT2
 
 /**
  * 特性xAPIC标志位。
  */
-#define AOS_FEATURES_XAPIC 8
+#define AOS_FEATURES_XAPIC BIT3
 
 /**
  * 特性x2APIC标志位。
  */
-#define AOS_FEATURES_X2APIC 16
+#define AOS_FEATURES_X2APIC BIT4
 
 /**
  * 特性机器检查标志位。
  */
-#define AOS_FEATURES_MC 32
+#define AOS_FEATURES_MC BIT5
 
 /**
  * 特性特权内存执行保护标志位。
  */
-#define AOS_FEATURES_SMEP 64
+#define AOS_FEATURES_SMEP BIT6
 
 /**
  * 特性特权内存访问保护标志位。
  */
-#define AOS_FEATURES_SMAP 128
+#define AOS_FEATURES_SMAP BIT7
 
 /**
  * 状态魔数。
@@ -510,27 +511,27 @@ typedef struct _aos_boot_params
 /**
  * 状态LA57标志位。
  */
-#define AOS_STATE_LA57 1
+#define AOS_STATE_LA57 BIT0
 
 /**
  * 状态固定MTRR标志位。
  */
-#define AOS_STATE_FIXED_MTRR 2
+#define AOS_STATE_FIXED_MTRR BIT1
 
 /**
  * 状态机器检查标志位。
  */
-#define AOS_STATE_MCE 4
+#define AOS_STATE_MCE BIT2
 
 /**
  * 状态特权内存执行保护标志位。
  */
-#define AOS_STATE_SMEP 8
+#define AOS_STATE_SMEP BIT3
 
 /**
  * 状态特权内存访问保护标志位。
  */
-#define AOS_STATE_SMAP 16
+#define AOS_STATE_SMAP BIT4
 
 /**
  * 未启用APIC。
@@ -585,17 +586,17 @@ typedef struct _aos_boot_params
 /**
  * 线性区可读标志。
  */
-#define AOS_BOOT_VMA_READ 0x100
+#define AOS_BOOT_VMA_READ BIT8
 
 /**
  * 线性区可写标志。
  */
-#define AOS_BOOT_VMA_WRITE 0x200
+#define AOS_BOOT_VMA_WRITE BIT9
 
 /**
  * 线性区可执行标志。
  */
-#define AOS_BOOT_VMA_EXECUTE 0x400
+#define AOS_BOOT_VMA_EXECUTE BIT10
 
 /**
  * 线性区读写可执行掩码。
@@ -605,22 +606,22 @@ typedef struct _aos_boot_params
 /**
  * 线性区用户级标志。
  */
-#define AOS_BOOT_VMA_USER 0x800
+#define AOS_BOOT_VMA_USER BIT11
 
 /**
  * 线性区全局标志。
  */
-#define AOS_BOOT_VMA_GLOBAL 0x1000
+#define AOS_BOOT_VMA_GLOBAL BIT12
 
 /**
  * 线性区已分配标志。
  */
-#define AOS_BOOT_VMA_ALLOCATED 0x2000
+#define AOS_BOOT_VMA_ALLOCATED BIT13
 
 /**
  * 线性区大页标志。
  */
-#define AOS_BOOT_VMA_HUGEPAGE 0x4000
+#define AOS_BOOT_VMA_HUGEPAGE BIT14
 
 /**
  * 线性区内核类型。
@@ -648,9 +649,9 @@ typedef struct _aos_boot_params
 #define AOS_BOOT_VMA_TYPE_FRAME_BUFFER 4
 
 /**
- * 线性区页表类型。
+ * 线性区直接映射类型。
  */
-#define AOS_BOOT_VMA_TYPE_PAGE_TABLE 5
+#define AOS_BOOT_VMA_TYPE_DIRECT_MAP 5
 
 /**
  * 线性区GDT类型。
@@ -671,6 +672,11 @@ typedef struct _aos_boot_params
  * 线性区帧缓冲副本类型。
  */
 #define AOS_BOOT_VMA_TYPE_FRAME_BUFFER_COPY 9
+
+/**
+ * 线性区引导器类型。
+ */
+#define AOS_BOOT_VMA_TYPE_LOADER 10
 
 /**
  * 内存自由内存类型。

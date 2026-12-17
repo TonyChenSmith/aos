@@ -12,64 +12,78 @@
 #include <support/const.h>
 
 /**
- * VMA类型掩码。
+ * 线性区内存缓存策略掩码。
  */
-#define VMA_TYPE_MASK UINT8_MAX
+#define VMA_FLAG_CACHE_MASK UINT8_MAX
 
 /**
- * 保留类型。该类型会阻止分配实际页面。
+ * 线性区无缓存策略。
  */
-#define VMA_TYPE_RESERVED 0
+#define VMA_FLAG_CACHE_UC 0
 
 /**
- * 内存类型。该类型代表普通可读写内存。
+ * 线性区写合并策略。
  */
-#define VMA_TYPE_MEMORY 1
+#define VMA_FLAG_CACHE_WC 1
 
 /**
- * 设备类型。该类型代表一般设备空间。
+ * 线性区写直通策略。
  */
-#define VMA_TYPE_DEVICE 2
+#define VMA_FLAG_CACHE_WT 2
 
 /**
- * 读优化设备类型。该类型代表可以在读操作优化的设备空间。
+ * 线性区写回策略。
  */
-#define VMA_TYPE_READ_OPTIMIZED_DEVICE 3
+#define VMA_FLAG_CACHE_WB 3
 
 /**
- * 写优化设备类型。该类型代表可以在写操作优化的设备空间。
+ * 线性区写保护策略。
  */
-#define VMA_TYPE_WRITE_OPTIMIZED_DEVICE 4
+#define VMA_FLAG_CACHE_WP 4
 
 /**
- * 可读标志。表示该区域可以读，未设置则不可读。
+ * 线性区无缓存减策略。
+ */
+#define VMA_FLAG_CACHE_UCM 5
+
+/**
+ * 线性区可读标志。
  */
 #define VMA_FLAG_READ BIT8
 
 /**
- * 可写标志。表示该区域可以写，未设置则不可写。
+ * 线性区可写标志。
  */
 #define VMA_FLAG_WRITE BIT9
 
 /**
- * 可执行标志。表示该区域可以执行，未设置则不可执行。
+ * 线性区可执行标志。
  */
 #define VMA_FLAG_EXECUTE BIT10
 
 /**
- * 用户级标志。表示区域为用户级权限，反之为内核级权限。
+ * 线性区读写可执行掩码。
+ */
+#define VMA_FLAG_RWX_MASK (VMA_FLAG_READ|VMA_FLAG_WRITE|VMA_FLAG_EXECUTE)
+
+/**
+ * 线性区用户级标志。
  */
 #define VMA_FLAG_USER BIT11
 
 /**
- * 区域全局标志。表示该区域的全局可见性，优化访问性能。
+ * 线性区全局标志。
  */
 #define VMA_FLAG_GLOBAL BIT12
 
 /**
- * 大页标志。表示该区域应由大小大于单位页的大页组成，
- * 如果实际硬件支持大页的话不能映射成大页就报错，但硬件无大小页区分则忽视该标志。
+ * 线性区已分配标志。
  */
-#define VMA_FLAG_HUGEPAGE BIT13
+#define VMA_FLAG_ALLOCATED BIT13
+
+/**
+ * 线性区大页标志。
+ */
+#define VMA_FLAG_HUGEPAGE BIT14
 
 #endif /*__AOS_KERNEL_MEMORY_VMA_H__*/

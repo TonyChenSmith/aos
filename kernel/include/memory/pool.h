@@ -12,21 +12,21 @@
 #include <support/type.h>
 
 /**
- * 申请一块内核内存池的内存。
+ * 在内核内存池内申请一块内存。
  * 
  * @param size 申请大小。
  * 
- * @return 成功申请返回一个非空指针。
+ * @return 分配成功返回对应地址，分配失败返回空。
  */
 void* pool_alloc(uintn size);
 
 /**
- * 释放一块内核内存池的内存。
+ * 向内核内存池释放一块内存。
  * 
- * @param ptr 申请内存指针基址。
+ * @param p 被释放指针。
  * 
  * @return 无返回值。
  */
-void pool_free(void* ptr);
+void pool_free(void* p);
 
 #endif /*__AOS_KERNEL_MEMORY_POOL_H__*/

@@ -70,7 +70,7 @@ static uint8 time_days_in_month(int64 year,uint8 month)
  * 
  * @return 距纪元的天数。
  */
-static int64 time_days_from_epoch(int64 year,uint8 month,uint8 day)
+static int64 time_days_from_epoch(int64 year,uint8 month,uint16 day)
 {
     year+=month/12;
     month=month%12;
@@ -176,20 +176,20 @@ void time_normalize(aos_time* time)
     diff=diff/24;
     diff+=time->day;
 
-    int64 days=time_days_from_epoch(time->year,time->month,diff);
+    int64 days=time_days_from_epoch(time->year,time->month,(uint16)diff);
     time_date_from_days(days,&time->year,&time->month,&time->day);
 
-    time->timezone%=2880;
-    if(time->timezone>1440)
+    if(time->timezone>1440||time->timezone<-1440)
     {
-        time->timezone-=2880;
+        time->timezone_valid=false;
+        time->timezone=0;
     }
-    else if(time->timezone<-1440)
+    else if(!time->timezone_valid)
     {
-        time->timezone+=2880;
+        time->timezone=0;
     }
 
-    time->daylight=time->daylight?true:false;
+    time->daylight=time->daylight_valid&&time->daylight;
 }
 
 /**
@@ -213,17 +213,17 @@ void timestamp_normalize(aos_timestamp* timestamp)
     }
     timestamp->second+=diff;
 
-    timestamp->timezone%=2880;
-    if(timestamp->timezone>1440)
+    if(timestamp->timezone>1440||timestamp->timezone<-1440)
     {
-        timestamp->timezone-=2880;
+        timestamp->timezone_valid=false;
+        timestamp->timezone=0;
     }
-    else if(timestamp->timezone<-1440)
+    else if(!timestamp->timezone_valid)
     {
-        timestamp->timezone+=2880;
+        timestamp->timezone=0;
     }
 
-    timestamp->daylight=timestamp->daylight?true:false;
+    timestamp->daylight=timestamp->daylight_valid&&timestamp->daylight;
 }
 
 /**
@@ -252,6 +252,8 @@ bool time_to_timestamp(aos_timestamp* timestamp,const aos_time* time)
     timestamp->nanosecond=t.nanosecond;
     timestamp->timezone=t.timezone;
     timestamp->daylight=t.daylight;
+    timestamp->timezone_valid=t.timezone_valid;
+    timestamp->daylight_valid=t.daylight_valid;
 
     timestamp->second-=t.timezone*60;
 
@@ -280,6 +282,8 @@ bool timestamp_to_time(aos_time* time,const aos_timestamp* timestamp)
     t.second+=t.timezone*60;
     time->timezone=t.timezone;
     time->daylight=t.daylight;
+    time->timezone_valid=t.timezone_valid;
+    time->daylight_valid=t.daylight_valid;
     time->nanosecond=t.nanosecond;
 
     int64 n=t.second/(24*60*60);

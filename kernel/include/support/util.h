@@ -647,4 +647,28 @@ static inline uintn align_up(uintn value,uintn align)
     return (value/align)*align+(value%align==0?0:align);
 }
 
+/**
+ * 将页数转换为字节数。
+ *
+ * @param pages 页数。
+ *
+ * @return 字节数。
+ */
+static inline uintn pages_to_bytes(uintn pages)
+{
+    return pages<<PAGE_SHIFT;
+}
+
+/**
+ * 将字节数向上取整为页数。
+ *
+ * @param bytes 字节数。
+ *
+ * @return 页数。
+ */
+static inline uintn bytes_to_pages(uintn bytes)
+{
+    return align_up(bytes,PAGE_SIZE)>>PAGE_SHIFT;
+}
+
 #endif /*__AOS_KERNEL_SUPPORT_UTIL_H__*/

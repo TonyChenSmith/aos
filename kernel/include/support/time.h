@@ -20,10 +20,12 @@
  */
 typedef struct _aos_timestamp
 {
-    int64  second;     /*秒数。*/
-    uint32 nanosecond; /*纳秒。*/
-    int16  timezone;   /*时区偏移。分钟为单位，东为正。*/
-    bool   daylight;   /*夏令时状态。*/
+    int64  second;         /*秒数。*/
+    uint32 nanosecond;     /*纳秒。*/
+    int16  timezone;       /*时区偏移。分钟为单位，东为正，范围[-1440,1440]。*/
+    bool   daylight;       /*夏令时状态。*/
+    bool   timezone_valid; /*时区偏移有效。*/
+    bool   daylight_valid; /*夏令时状态有效。*/
 } aos_timestamp;
 
 /**
@@ -34,15 +36,17 @@ typedef struct _aos_timestamp
  */
 typedef struct _aos_time
 {
-    int64  year;       /*年。*/
-    uint32 nanosecond; /*纳秒。*/
-    int16  timezone;   /*时区偏移。分钟为单位，东为正，范围[-1440,1440]。*/
-    uint8  month;      /*月。范围[0,11]。*/
-    uint8  day;        /*日。范围[0,当月天数)。*/
-    uint8  hour;       /*时。范围[0,23]。*/
-    uint8  minute;     /*分。范围[0,59]。*/
-    uint8  second;     /*秒。范围[0,59]。*/
-    bool   daylight;   /*夏令时状态。*/
+    int64  year;           /*年。*/
+    uint32 nanosecond;     /*纳秒。*/
+    int16  timezone;       /*时区偏移。分钟为单位，东为正，范围[-1440,1440]。*/
+    uint8  month;          /*月。范围[0,11]。*/
+    uint8  day;            /*日。范围[0,当月天数)。*/
+    uint8  hour;           /*时。范围[0,23]。*/
+    uint8  minute;         /*分。范围[0,59]。*/
+    uint8  second;         /*秒。范围[0,59]。*/
+    bool   daylight;       /*夏令时状态。*/
+    bool   timezone_valid; /*时区偏移有效。*/
+    bool   daylight_valid; /*夏令时状态有效。*/
 } aos_time;
 
 /**

@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include <support/char.h>
+#include <support/convert.h>
 #include <support/string.h>
 #include <support/util.h>
 

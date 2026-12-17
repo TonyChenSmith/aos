@@ -24,6 +24,7 @@
 #include <Protocol/EdidActive.h>
 #include <Protocol/EdidDiscovered.h>
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/LoadedImage.h>
 #include <Register/Amd/ArchitecturalMsr.h>
 #include <Register/Amd/Cpuid.h>
 #include <Register/Intel/ArchitecturalMsr.h>
@@ -229,6 +230,11 @@ STATIC_ASSERT(CONFIG_MINIMUM_FREE_PAGES>=(SIZE_512MB/EFI_PAGE_SIZE),"The macro C
     " greater than or equal to 131072.");
 
 /**
+ * 直接映射基址。
+ */
+STATIC UINTN direct_base=-(256*SIZE_512GB);
+
+/**
  * 在UEFI阶段检查CPU必要功能。
  * 
  * @param params 启动参数。
@@ -370,6 +376,14 @@ STATIC VOID EFIAPI boot_cpu_check(IN OUT aos_boot_params* params)
         params->features.features|=AOS_FEATURES_SMEP;
     }
 
+    IA32_CR4 cr4={.UintN=AsmReadCr4()};
+
+    if(cr4.Bits.LA57)
+    {
+        params->state.state|=AOS_STATE_LA57;
+        direct_base=-(256*SIZE_256TB);
+    }
+
     /*MTRR属性检查*/
     MSR_IA32_MTRRCAP_REGISTER mtrrcap={.Uint64=AsmReadMsr64(MSR_IA32_MTRRCAP)};
     if(mtrrcap.Bits.VCNT==0&&mtrrcap.Bits.FIX==0)
@@ -386,7 +400,125 @@ STATIC VOID EFIAPI boot_cpu_check(IN OUT aos_boot_params* params)
 /**
  * 运行时描述符占据页数。
  */
-static UINTN runtime_pages=0;
+STATIC UINTN runtime_pages=0;
+
+/**
+ * WB内存链表。
+ */
+STATIC aos_boot_memory* wb_list=NULL;
+
+/**
+ * WB内存链表结尾。
+ */
+STATIC aos_boot_memory* wb_end=NULL;
+
+/**
+ * 按起始地址升序插入WB结点，并验证无重复。
+ * 
+ * @param node 待添加结点。
+ * 
+ * @return 无返回值。
+ */
+STATIC VOID EFIAPI boot_add_wb_node(IN aos_boot_memory* node)
+{
+    aos_boot_memory* current=wb_end;
+    while(current!=NULL&&current->start>=node->start)
+    {
+        current=current->prev;
+    }
+
+    node->prev=current;
+    node->next=current?current->next:wb_list;
+
+    if(node->prev&&node->prev->start+node->prev->size>node->start)
+    {
+        panic(EFI_DEVICE_ERROR,"Memory map overlap detected.");
+    }
+
+    if(node->next&&node->start+node->size>node->next->start)
+    {
+        panic(EFI_DEVICE_ERROR,"Memory map overlap detected.");
+    }
+
+    if(node->prev)
+    {
+        node->prev->next=node;
+    }
+    else
+    {
+        wb_list=node;
+    }
+
+    if(node->next)
+    {
+        node->next->prev=node;
+    }
+    else
+    {
+        wb_end=node;
+    }
+}
+
+/**
+ * 合并WB结点。
+ * 
+ * @return 无返回值。
+ */
+STATIC VOID EFIAPI boot_merge_wb_node(VOID)
+{
+    aos_boot_memory* node=wb_list;
+    while(node!=NULL&&node->next!=NULL)
+    {
+        if(node->start+node->size==node->next->start)
+        {
+            aos_boot_memory* dead=node->next;
+            node->size+=dead->size;
+            node->next=dead->next;
+            if(dead->next!=NULL)
+            {
+                dead->next->prev=node;
+            }
+            else
+            {
+                wb_end=node;
+            }
+            pool_free(dead);
+        }
+        else
+        {
+            node=node->next;
+        }
+    }
+}
+
+/**
+ * 确定内存描述符是否为WB结点。
+ * 
+ * @param desc 内存描述符。
+ * 
+ * @return WB结点返回真。
+ */
+STATIC BOOLEAN EFIAPI boot_is_wb_type(IN EFI_MEMORY_DESCRIPTOR* desc)
+{
+    if(desc->Attribute&EFI_MEMORY_RUNTIME)
+    {
+        return FALSE;
+    }
+    switch(desc->Type)
+    {
+        case EfiLoaderCode:
+        case EfiLoaderData:
+        case EfiBootServicesCode:
+        case EfiBootServicesData:
+        case EfiConventionalMemory:
+            return TRUE;
+        case EfiACPIReclaimMemory:
+        case EfiACPIMemoryNVS:
+        case EfiPersistentMemory:
+        default:
+            return FALSE;
+    }
+}
 
 /**
  * 设置启动参数所需系统表。
@@ -447,6 +579,21 @@ STATIC VOID EFIAPI boot_set_table(OUT aos_boot_params* params)
     while((UINTN)desc<end)
     {
         UINTN desc_end=EFI_PAGES_TO_SIZE(desc->NumberOfPages)+desc->PhysicalStart;
+        if(boot_is_wb_type(desc))
+        {
+            aos_boot_memory* node=pool_alloc(sizeof(aos_boot_memory));
+            if(node==NULL)
+            {
+                panic(EFI_OUT_OF_RESOURCES,"Failed to allocate memory map node from bootstrap pool.");
+            }
+            node->start=AOS_BOOT_MEMORY_FREE;
+            node->start=desc->PhysicalStart;
+            node->size=EFI_PAGES_TO_SIZE(desc->NumberOfPages);
+            node->prev=NULL;
+            node->next=NULL;
+            boot_add_wb_node(node);
+        }
+
         if(desc->Attribute&EFI_MEMORY_RUNTIME)
         {
             runtime_pages+=desc->NumberOfPages;
@@ -461,11 +608,16 @@ STATIC VOID EFIAPI boot_set_table(OUT aos_boot_params* params)
         }
         desc=(EFI_MEMORY_DESCRIPTOR*)((UINTN)desc+desc_size);
     }
+    if(wb_end==NULL)
+    {
+        panic(EFI_DEVICE_ERROR,"The memory map has a device error.");
+    }
     if(!found)
     {
         panic(EFI_DEVICE_ERROR,"ACPI RSDP not found in UEFI memory map.");
     }
     pool_free(memmap);
+    boot_merge_wb_node();
 
     status=EfiGetSystemConfigurationTable(&gEfiSmbios3TableGuid,&table);
     if(EFI_ERROR(status))
@@ -1077,12 +1229,13 @@ STATIC UINTN stack_base=-(3*SIZE_512GB-SIZE_256GB);
  */
 STATIC VOID EFIAPI boot_prepare_base(VOID)
 {
-    if(runtime_pages<EFI_SIZE_TO_PAGES(SIZE_4GB))
+    UINTN runtimes=runtime_pages;
+    if(runtimes<EFI_SIZE_TO_PAGES(SIZE_4GB))
     {
-        runtime_pages=EFI_SIZE_TO_PAGES(SIZE_4GB);
+        runtimes=EFI_SIZE_TO_PAGES(SIZE_4GB);
     }
 
-    UINTN runtime_space=ALIGN_VALUE(EFI_PAGES_TO_SIZE(runtime_pages),SIZE_2MB);
+    UINTN runtime_space=ALIGN_VALUE(EFI_PAGES_TO_SIZE(runtimes),SIZE_2MB);
 
     if(runtime_space>SIZE_64GB)
     {
@@ -1098,6 +1251,7 @@ STATIC VOID EFIAPI boot_prepare_base(VOID)
         kernel_base+=SIZE_2GB;
         data_base+=SIZE_2GB;
         stack_base+=SIZE_2GB;
+        direct_base+=SIZE_2GB;
         return;
     }
 
@@ -1128,6 +1282,14 @@ STATIC VOID EFIAPI boot_prepare_base(VOID)
     slots=(max_base-min_base)/SIZE_2MB;
     offset=(UINTN)(random%slots);
     stack_base=min_base+offset*SIZE_2MB;
+
+    random=boot_random(&a,&b,&c);
+    min_base=direct_base+SIZE_2GB;
+    max_base=-56*SIZE_512GB;
+    max_base-=MIN(wb_end->start+wb_end->size,max_base-SIZE_2GB-min_base);
+    slots=(max_base-min_base)/SIZE_1GB;
+    offset=(UINTN)(random%slots);
+    direct_base=min_base+offset*SIZE_1GB;
 }
 
 /**
@@ -1138,12 +1300,47 @@ STATIC UINTN kernel_gdt=0;
 /**
  * 准备CPU运行数据。
  * 
- * @param params 启动参数。
+ * @param params       启动参数。
+ * @param loader_base  引导器基址。
+ * @param loader_pages 引导器页数。
+ * @param bpbase       引导内存池基址。
  * 
  * @return 无返回值。
  */
-STATIC VOID EFIAPI boot_prepare_cpu_data(OUT aos_boot_params* params)
+STATIC VOID EFIAPI boot_prepare_cpu_data(OUT aos_boot_params* params,IN UINTN loader_base,IN UINTN loader_pages,\
+    IN UINTN bpbase)
 {
+    aos_boot_memory* node=wb_list;
+    UINTN limit=-56*SIZE_512GB;
+    while(node!=NULL)
+    {
+        VOID* need_free=node;
+        UINTN start=direct_base+node->start;
+        UINTN size=node->size;
+        if(start>=limit)
+        {
+            node=node->next;
+            pool_free(need_free);
+            continue;
+        }
+        else if(start+size>limit)
+        {
+            size=limit-start;
+        }
+        add_vma(AOS_BOOT_VMA_TYPE_DIRECT_MAP,start,node->start,
+            EFI_SIZE_TO_PAGES(size),AOS_BOOT_VMA_READ|AOS_BOOT_VMA_WRITE|AOS_BOOT_VMA_CACHE_WB|
+            AOS_BOOT_VMA_ALLOCATED|AOS_BOOT_VMA_GLOBAL);
+        node=node->next;
+        pool_free(need_free);
+    }
+    wb_list=NULL;
+    wb_end=NULL;
+
+    add_vma(AOS_BOOT_VMA_TYPE_LOADER,loader_base,loader_base,loader_pages,
+        AOS_BOOT_VMA_READ|AOS_BOOT_VMA_WRITE|AOS_BOOT_VMA_EXECUTE|AOS_BOOT_VMA_CACHE_UC|AOS_BOOT_VMA_ALLOCATED);
+    add_vma(AOS_BOOT_VMA_TYPE_LOADER,bpbase,bpbase,CONFIG_BOOTSTRAP_POOL,
+        AOS_BOOT_VMA_READ|AOS_BOOT_VMA_WRITE|AOS_BOOT_VMA_CACHE_UC|AOS_BOOT_VMA_ALLOCATED);
+
     UINTN kernel_pool=(UINTN)allocate_page(AOS_BOOT_MEMORY_KERNEL_POOL,CONFIG_KERNEL_POOL,SIZE_4GB-1);
     if(kernel_pool==0)
     {
@@ -1997,11 +2194,6 @@ STATIC VOID EFIAPI boot_bsp_set(IN OUT aos_boot_params* params)
 
     IA32_CR4 cr4={.UintN=AsmReadCr4()};
 
-    if(cr4.Bits.LA57)
-    {
-        params->state.state|=AOS_STATE_LA57;
-    }
-
     cr4.Bits.OSFXSR=1;
     cr4.Bits.OSXMMEXCPT=1;
     cr4.Bits.PGE=0;
@@ -2097,19 +2289,21 @@ STATIC VOID EFIAPI boot_bsp_set(IN OUT aos_boot_params* params)
 }
 
 /**
- * 转成内核页表。
+ * 转成内核页表并进入内核。
  * 
  * @param params 启动参数。
+ * @param stack  栈顶。
  * 
  * @return 无返回值。
  */
-STATIC VOID EFIAPI boot_use_kernel_page_table(IN aos_boot_params* params)
+STATIC VOID EFIAPI boot_enter_kernel(IN VOID* params,IN VOID* stack)
 {
+    aos_boot_params* p=(aos_boot_params*)params;
     IA32_CR4 cr4={.UintN=AsmReadCr4()};
     cr4.Bits.PGE=0;
     AsmWriteCr4(cr4.UintN);
 
-    AsmWriteCr3(params->memory.page_table);
+    AsmWriteCr3(p->memory.page_table);
 
     cr4.Bits.PGE=1;
     AsmWriteCr4(cr4.UintN);
@@ -2130,6 +2324,46 @@ STATIC VOID EFIAPI boot_use_kernel_page_table(IN aos_boot_params* params)
     idtr.Base=share_base+SIZE_8KB;
     idtr.Limit=sizeof(IA32_IDT_GATE_DESCRIPTOR)*256-1;
     AsmWriteIdtr(&idtr);
+
+    /*进入内核*/
+    aos_kernel_trampoline trampoline=(aos_kernel_trampoline)(kernel_base+p->memory.kernel_entry);
+    trampoline(params,(UINTN)stack);
+
+    UNREACHABLE();
+    gRT->ResetSystem(EfiResetShutdown,EFI_DEVICE_ERROR,0,NULL);
+    while(TRUE)
+    {
+        CpuSleep();
+    }
+}
+
+/**
+ * 把内核根页表的509~511项临时接到UEFI根页表上，并切换到内核栈。
+ * 
+ * @param params 启动参数。
+ * 
+ * @return 无返回值。
+ */
+STATIC VOID EFIAPI boot_prepare_root_and_switch_stack(IN aos_boot_params* params)
+{
+    UINT64* old_root=(UINT64*)(AsmReadCr3()&~(UINTN)EFI_PAGE_MASK);
+    UINT64* new_root=(UINT64*)(UINTN)params->memory.page_table;
+
+    IA32_CR0 cr0={.UintN=AsmReadCr0()};
+    cr0.Bits.WP=0;
+    AsmWriteCr0(cr0.UintN);
+
+    old_root[509]=new_root[509];
+    old_root[510]=new_root[510];
+    old_root[511]=new_root[511];
+
+    cr0.Bits.WP=1;
+    AsmWriteCr0(cr0.UintN);
+
+    AsmWriteCr3((UINTN)old_root);
+    SwitchStack(boot_enter_kernel,params,
+        (VOID*)(stack_base+EFI_PAGES_TO_SIZE(CONFIG_KERNEL_STACK)),
+        (VOID*)(stack_base+EFI_PAGES_TO_SIZE(CONFIG_KERNEL_STACK)));
 }
 
 /**
@@ -2168,9 +2402,6 @@ EFI_STATUS EFIAPI aos_uefi_entry(IN EFI_HANDLE image_handle,IN EFI_SYSTEM_TABLE*
     /*查找CPU*/
     boot_find_cpus(params);
 
-    /*初始化页表*/
-    init_page_table_pool(params);
-
     /*设置随机种子*/
     UINT64 seed_value=AOS_UEFI_VERSION;
     GetRandomNumber64(&seed_value);
@@ -2179,11 +2410,23 @@ EFI_STATUS EFIAPI aos_uefi_entry(IN EFI_HANDLE image_handle,IN EFI_SYSTEM_TABLE*
         "is %016lX.",(UINT64)AOS_UEFI_VERSION,AsmReadTsc(),seed_value);
     RandomSeed((UINT8*)seed,sizeof(seed));
 
+    /*获取引导器物理区域*/
+    EFI_LOADED_IMAGE_PROTOCOL* image;
+    panic_if_error(gBS->OpenProtocol(gImageHandle,&gEfiLoadedImageProtocolGuid,(VOID**)&image,gImageHandle,NULL,
+        EFI_OPEN_PROTOCOL_GET_PROTOCOL),"Failed to open Loaded Image Protocol on the current image handle.");
+    UINTN loader_base=((UINTN)image->ImageBase)&~((UINTN)EFI_PAGE_MASK);
+    UINTN loader_pages=(((UINTN)image->ImageBase)&EFI_PAGE_MASK?1:0)+EFI_SIZE_TO_PAGES((UINTN)image->ImageSize);
+
     /*准备基址*/
     boot_prepare_base();
+    params->memory.direct_base=direct_base;
+
+    /*初始化页表*/
+    init_page_table_pool(params,wb_list,direct_base,runtime_pages,firmware_base,loader_base,
+        loader_pages);
 
     /*准备CPU数据*/
-    boot_prepare_cpu_data(params);
+    boot_prepare_cpu_data(params,loader_base,loader_pages,bpbase);
 
     /*验证并载入内核*/
     boot_verify_and_load(params);
@@ -2252,15 +2495,14 @@ EFI_STATUS EFIAPI aos_uefi_entry(IN EFI_HANDLE image_handle,IN EFI_SYSTEM_TABLE*
         return status;
     }
 
-    boot_bsp_set(params);
-    boot_use_kernel_page_table(params);
-
     status=gRT->SetVirtualAddressMap(map_size,desc_size,desc_ver,memmap);
     if(EFI_ERROR(status))
     {
         gRT->ResetSystem(EfiResetShutdown,status,0,NULL);
         return status;
     }
+
+    boot_bsp_set(params);
 
     /*令其他AP初始化*/
     if(params->state.apic==AOS_APIC_XAPIC)
@@ -2275,10 +2517,7 @@ EFI_STATUS EFIAPI aos_uefi_entry(IN EFI_HANDLE image_handle,IN EFI_SYSTEM_TABLE*
         AsmWriteMsr64(0x830,0xC4500);
     }
 
-    /*进入内核*/
-    aos_kernel_trampoline trampoline=(aos_kernel_trampoline)(kernel_base+params->memory.kernel_entry);
-    trampoline(params,stack_base+EFI_PAGES_TO_SIZE(CONFIG_KERNEL_STACK));
-    
+    boot_prepare_root_and_switch_stack(params);
     UNREACHABLE();
     gRT->ResetSystem(EfiResetShutdown,EFI_DEVICE_ERROR,0,NULL);
     return EFI_DEVICE_ERROR;

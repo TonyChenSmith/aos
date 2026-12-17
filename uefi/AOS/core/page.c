@@ -765,22 +765,189 @@ STATIC VOID EFIAPI page_pml4_unmap(IN UINTN start,IN UINTN end)
 }
 
 /**
+ * 预测页表池所需页数。
+ * 
+ * @param wb_list      WB内存链表。
+ * @param direct       直接映射基址。
+ * @param runtime      运行时区域页数。
+ * @param firmware     固件基址。
+ * @param loader_base  引导器基址。
+ * @param loader_pages 引导器页数。
+ * @param la57         5级分页状态。
+ * @param limit        WB最大边界。
+ * 
+ * @return 所需页表页数。
+ */
+STATIC UINTN EFIAPI page_pool_need(IN aos_boot_memory* wb_list,IN UINTN direct,IN UINTN runtime,IN UINTN firmware,
+    IN UINTN loader_base,IN UINTN loader_pages,IN BOOLEAN la57,OUT UINTN* limit)
+{
+    UINTN result=0;
+
+    /*第一步，尝试计算每个直接映射区的页表，4级应该只会在1页PML4内，5级不一定*/
+    aos_boot_memory* node=wb_list;
+    UINTN wb_end=-56*SIZE_512GB;
+    while(node!=NULL)
+    {
+        UINTN start=direct+node->start;
+        UINTN end=start+node->size;
+
+        if(start>=wb_end)
+        {
+            break;
+        }
+        else if(end>wb_end)
+        {
+            *limit=wb_end-direct;
+            end=wb_end;
+        }
+        else
+        {
+            *limit=node->size+node->start;
+        }
+
+        UINTN up=0;
+        UINTN down=0;
+
+        if(la57)
+        {
+            up=ALIGN_VALUE(end,SIZE_256TB);
+            down=start&~((UINTN)(SIZE_256TB)-1);
+            result+=(up-down)>>48;
+        }
+
+        up=ALIGN_VALUE(end,SIZE_512GB);
+        down=start&~((UINTN)(SIZE_512GB)-1);
+        result+=(up-down)>>39;
+
+        up=ALIGN_VALUE(end,SIZE_1GB);
+        down=start&~((UINTN)(SIZE_1GB)-1);
+        if(page1gb)
+        {
+            if(up-down==SIZE_1GB)
+            {
+                if(up==end&&down==start)
+                {
+                    node=node->next;
+                    continue;
+                }
+                else
+                {
+                    result+=1;
+                }
+            }
+            else
+            {
+                if(down<start)
+                {
+                    result+=1;
+                    down+=SIZE_1GB;
+                }
+                if(up>end)
+                {
+                    result+=1;
+                    up-=SIZE_1GB;
+                }
+                end-=up-down;
+            }
+        }
+        else
+        {
+            result+=(up-down)>>30;
+        }
+
+        up=ALIGN_VALUE(end,SIZE_2MB);
+        down=start&~((UINTN)(SIZE_2MB)-1);
+        if(up-down==SIZE_2MB)
+        {
+            if(!(up==end&&down==start))
+            {
+                result+=1;
+            }
+        }
+        else
+        {
+            if(down<start)
+            {
+                result+=1;
+            }
+            if(up>end)
+            {
+                result+=1;
+            }
+        }
+
+        node=node->next;
+    }
+
+    /*第二步，固件64GB空间映射，根据区域特性直接按4k页估计*/
+    UINTN runtime_start=firmware;
+    UINTN runtime_end=firmware+EFI_PAGES_TO_SIZE(runtime);
+    UINTN runtime_up=ALIGN_VALUE(runtime_end,SIZE_1GB);
+    UINTN runtime_down=runtime_start&~((UINTN)(SIZE_1GB)-1);
+    result+=la57?2:1;
+    result+=(runtime_up-runtime_down)>>30;
+    runtime_up=ALIGN_VALUE(runtime_end,SIZE_2MB);
+    runtime_down=runtime_start&~((UINTN)(SIZE_2MB)-1);
+    result+=(runtime_up-runtime_down)>>21;
+
+    /*第三步，引导器映射，根据区域特性直接按4k页估计*/
+    UINTN loader_start=loader_base;
+    UINTN loader_end=loader_base+EFI_PAGES_TO_SIZE(loader_pages);
+    UINTN loader_up=ALIGN_VALUE(loader_end,SIZE_1GB);
+    UINTN loader_down=loader_start&~((UINTN)(SIZE_1GB)-1);
+    result+=la57?2:1;
+    result+=(loader_up-loader_down)>>30;
+    loader_up=ALIGN_VALUE(loader_end,SIZE_2MB);
+    loader_down=loader_start&~((UINTN)(SIZE_2MB)-1);
+    result+=(loader_up-loader_down)>>21;
+
+    /*第四步，补充根页*/
+    result+=1;
+
+    return result;
+}
+
+/**
  * 初始化页表池和页表池位图。
  * 
- * @param params 启动参数。
+ * @param params       启动参数。
+ * @param wb_list      WB内存链表。
+ * @param direct       直接映射基址。
+ * @param runtime      运行时区域页数。
+ * @param firmware     固件基址。
+ * @param loader_base  引导器基址。
+ * @param loader_pages 引导器页数。
  * 
  * @return 无返回值。
  */
-VOID EFIAPI init_page_table_pool(IN OUT aos_boot_params* params)
+VOID EFIAPI init_page_table_pool(IN OUT aos_boot_params* params,IN aos_boot_memory* wb_list,IN UINTN direct,
+    IN UINTN runtime,IN UINTN firmware,IN UINTN loader_base,IN UINTN loader_pages)
 {
-    ptbase=(UINTN)allocate_page(AOS_BOOT_MEMORY_PAGE_TABLE_POOL,CONFIG_PAGE_TABLE_POOL,SIZE_4GB-1);
+    nx=params->features.features&AOS_FEATURES_NX;
+    page1gb=params->features.features&AOS_FEATURES_PAGE1GB;
+    UINTN need=0,limit=MAX_UINTN,limit_max=-56*SIZE_512GB;
+    limit_max-=direct;
+    if(params->state.state&AOS_STATE_LA57)
+    {
+        page_pml_map_handle=page_pml5_map;
+        page_pml_unmap_handle=page_pml5_unmap;
+        need=page_pool_need(wb_list,direct,runtime,firmware,loader_base,loader_pages,TRUE,&limit);
+    }
+    else
+    {
+        page_pml_map_handle=page_pml4_map;
+        page_pml_unmap_handle=page_pml4_unmap;
+        need=page_pool_need(wb_list,direct,runtime,firmware,loader_base,loader_pages,FALSE,&limit);
+    }
+
+    ptpages=need+CONFIG_PAGE_TABLE_POOL;
+    ptbase=(UINTN)allocate_page(AOS_BOOT_MEMORY_PAGE_TABLE_POOL,ptpages,MIN(limit,limit_max)-1);
     if(ptbase==0)
     {
         panic(EFI_OUT_OF_RESOURCES,"Failed to allocate page table pool.");
     }
-    ptpages=CONFIG_PAGE_TABLE_POOL;
 
-    ptmap_size=CONFIG_PAGE_TABLE_POOL/8+(CONFIG_PAGE_TABLE_POOL%8?1:0);
+    ptmap_size=ptpages/8+(ptpages%8?1:0);
     params->memory.pt_map_length=ptmap_size;
     ptmap=(UINT8*)pool_alloc(ptmap_size);
     if(ptmap==NULL)
@@ -788,33 +955,16 @@ VOID EFIAPI init_page_table_pool(IN OUT aos_boot_params* params)
         panic(EFI_OUT_OF_RESOURCES,"Failed to allocate page table pool bitmap from bootstrap pool.");
     }
     ZeroMem(ptmap, ptmap_size);
-    if(CONFIG_PAGE_TABLE_POOL%8)
+    if(ptpages%8)
     {
-        ptmap[ptmap_size-1]=MAX_UINT8<<(CONFIG_PAGE_TABLE_POOL%8);
+        ptmap[ptmap_size-1]=MAX_UINT8<<(ptpages%8);
     }
     params->memory.pt_pool_map=ptmap;
-
-    nx=params->features.features&AOS_FEATURES_NX;
-    page1gb=params->features.features&AOS_FEATURES_PAGE1GB;
-    if(params->state.state&AOS_STATE_LA57)
-    {
-        page_pml_map_handle=page_pml5_map;
-        page_pml_unmap_handle=page_pml5_unmap;
-    }
-    else
-    {
-        page_pml_map_handle=page_pml4_map;
-        page_pml_unmap_handle=page_pml4_unmap;
-    }
 
     pt_root=page_page_alloc();
     params->memory.page_table=(UINTN)pt_root;
 
     ready=TRUE;
-
-    /*预先映射低4GB，在线性区管理之外*/
-    page_pml_map_handle(0,0,EFI_SIZE_TO_PAGES(SIZE_4GB),AOS_BOOT_VMA_READ|AOS_BOOT_VMA_WRITE|AOS_BOOT_VMA_EXECUTE|
-        AOS_BOOT_VMA_CACHE_UC);
 }
 
 /**
